@@ -1,0 +1,15 @@
+build/
+dist/
+*.so
+*.dylib
+*.dll
+*.h
+.env
+.env.*
+*.token
+*.jwt
+token*.json
+credentials*.json
+secrets/
+__pycache__/
+.pi/
