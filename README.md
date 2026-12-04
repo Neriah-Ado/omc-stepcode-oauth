@@ -30,7 +30,7 @@
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-OMC StepCode OAuth adds a `stepcode` provider to CLIProxyAPI. It reuses the API key stored by the StepCode client after browser sign-in, discovers the account's chat models, executes OpenAI-compatible conversations, and reads the Step Plan usage endpoint.
+OMC StepCode OAuth adds a `stepcode` provider to CLIProxyAPI. It reuses the API key stored by the StepCode client after browser sign-in, discovers the account's chat models, executes Anthropic Messages requests, and reads the Step Plan usage endpoint.
 
 The plugin supports two login entries:
 
@@ -44,7 +44,8 @@ The plugin supports two login entries:
 - Browser OAuth through the same cloud-polled flow used by StepCode.
 - Import of an existing StepCode `auth.json` credential.
 - Static fallback catalog and live per-account model discovery.
-- OpenAI-compatible chat completions with streaming and non-streaming execution.
+- Anthropic Messages execution with streaming and non-streaming support; CLIProxyAPI translates OpenAI-compatible client requests.
+- Step Explore (`step-explore`) support for approved accounts, including the gifted 30-day Flash Pro experience.
 - Step Plan quota, credit buckets, reset time, and subscription metadata.
 - Per-credential concurrency and model exclusions.
 - Passive plugin resources and an embedded OMC declaration.

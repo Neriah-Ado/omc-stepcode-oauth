@@ -8,7 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.1.1"
+var pluginVersion = "0.2.0"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -78,8 +78,8 @@ func registration() any {
 			"model_provider":          true,
 			"executor":                true,
 			"executor_model_scope":    "oauth",
-			"executor_input_formats":  []string{"chat-completions"},
-			"executor_output_formats": []string{"chat-completions"},
+			"executor_input_formats":  []string{"anthropic"},
+			"executor_output_formats": []string{"anthropic"},
 			"quota_provider":          true,
 			"management_api":          true,
 		},

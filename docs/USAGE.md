@@ -44,11 +44,17 @@ curl http://127.0.0.1:8317/v1/chat/completions \
   -d '{"model":"step-3.7-flash","messages":[{"role":"user","content":"ping"}],"max_tokens":16}'
 ```
 
-The plugin normalizes `developer` to `system`, maps `max_completion_tokens` to `max_tokens`, and sends the StepCode client headers expected by the provider.
+The plugin executes the upstream Anthropic Messages API at `{profile}/v1/messages`. CLIProxyAPI translates OpenAI-compatible client requests and responses, so existing OpenAI clients continue to work without plugin-specific changes.
+
+## Gifted Step Explore access
+
+Approved Step Explore accounts can call `step-explore` through the same `stepcode` credential. Step Explore only supports Anthropic Messages, which is why this plugin uses `{profile}/v1/messages` for every model request. The model is advertised only when Step's model list returns it for the authenticated account.
+
+Step Explore consumes Step Plan Credit. If the account had no active subscription when approved, the gifted 30-day Flash Pro entitlement is used automatically; no separate token, endpoint, or quota-selection header is required.
 
 ## Quota
 
-The plugin reads `{profile}/v1/usage` with the same credential used for model requests. The panel shows the plan name and each subscription or top-up credit bucket returned by Step.
+The plugin reads `{profile}/v1/usage` with the same credential used for model requests. The panel shows the plan name and every credit bucket returned by Step, including subscription, top-up, and gifted buckets.
 
 ## Troubleshooting
 

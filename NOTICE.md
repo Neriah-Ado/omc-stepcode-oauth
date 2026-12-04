@@ -6,7 +6,7 @@ The plugin does not include StepCode client code. It implements the wire calls i
 
 - Browser login init and poll endpoints under `/api/stdhttp/v1/cli-login`.
 - Model discovery from `{profile}/v1/models`.
-- OpenAI-compatible chat completions from `{profile}/v1/chat/completions`.
+- Anthropic-compatible Messages requests from `{profile}/v1/messages`.
 - Plan usage from `{profile}/v1/usage`.
 
 StepCode, StepFun, CLIProxyAPI, and Oh-My-CPA names and marks belong to their respective owners. This project is not affiliated with or endorsed by them.

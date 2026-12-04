@@ -31,22 +31,19 @@ func prepareRequest(req pluginapi.ExecutorRequest, sender httpSender) (requestPl
 	if !ok {
 		return plan, pluginabi.NewError("unknown_model", fmt.Sprintf("unknown StepCode model %q", req.Model), http.StatusBadRequest)
 	}
-	var chat map[string]any
-	if len(req.Payload) == 0 || json.Unmarshal(req.Payload, &chat) != nil || chat == nil {
-		return plan, pluginabi.NewError("invalid_request", "invalid chat completion payload", http.StatusBadRequest)
+	var message map[string]any
+	if len(req.Payload) == 0 || json.Unmarshal(req.Payload, &message) != nil || message == nil {
+		return plan, pluginabi.NewError("invalid_request", "invalid Messages payload", http.StatusBadRequest)
 	}
-	normalizeChat(chat)
-	chat["model"] = model.ID
-	chat["stream"] = req.Stream
-	if req.Stream {
-		options, _ := chat["stream_options"].(map[string]any)
-		if options == nil {
-			options = map[string]any{}
-		}
-		options["include_usage"] = true
-		chat["stream_options"] = options
+	if _, ok := message["messages"].([]any); !ok {
+		return plan, pluginabi.NewError("invalid_request", "Messages payload must contain messages", http.StatusBadRequest)
 	}
-	body, err := json.Marshal(chat)
+	if _, ok := message["max_tokens"]; !ok {
+		return plan, pluginabi.NewError("invalid_request", "Messages payload must contain max_tokens", http.StatusBadRequest)
+	}
+	message["model"] = model.ID
+	message["stream"] = req.Stream
+	body, err := json.Marshal(message)
 	if err != nil {
 		return plan, pluginabi.NewError("invalid_request", "could not encode chat completion payload", http.StatusBadRequest)
 	}
@@ -58,40 +55,15 @@ func prepareRequest(req pluginapi.ExecutorRequest, sender httpSender) (requestPl
 		"Authorization":         {"Bearer " + c.Access},
 		"Content-Type":          {"application/json"},
 		"Accept":                {accept},
+		"Anthropic-Version":     {"2023-06-01"},
 		"User-Agent":            {fmt.Sprintf("stepcode (%s %s) stepcode-cli/%s", runtime.GOOS, runtime.GOARCH, getConfig().CLIVersion)},
 		"X-Step-Client":         {"stepcode-cli"},
 		"X-Step-Client-Version": {getConfig().AppVersion},
 	}
-	plan.HTTP = pluginapi.HTTPRequest{Method: "POST", URL: spec.openAIBase() + "/chat/completions", Headers: headers, Body: body}
+	plan.HTTP = pluginapi.HTTPRequest{Method: "POST", URL: spec.openAIBase() + "/messages", Headers: headers, Body: body}
 	plan.Credential = c
 	plan.Model = model
 	return plan, nil
-}
-
-func normalizeChat(chat map[string]any) {
-	if value, ok := chat["max_completion_tokens"]; ok {
-		if _, exists := chat["max_tokens"]; !exists {
-			chat["max_tokens"] = value
-		}
-		delete(chat, "max_completion_tokens")
-	}
-	messages, _ := chat["messages"].([]any)
-	hasSystem := false
-	for _, value := range messages {
-		message, _ := value.(map[string]any)
-		if message == nil {
-			continue
-		}
-		if role, _ := message["role"].(string); role == "developer" {
-			message["role"] = "system"
-		}
-		if role, _ := message["role"].(string); role == "system" {
-			hasSystem = true
-		}
-	}
-	if !hasSystem {
-		chat["messages"] = append([]any{map[string]any{"role": "system", "content": "You are a helpful assistant."}}, messages...)
-	}
 }
 
 func execute(req pluginapi.ExecutorRequest, sender httpSender) (pluginapi.ExecutorResponse, error) {
@@ -243,11 +215,11 @@ func classifyFailure(status int, body []byte) error {
 }
 
 func countTokens(req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, error) {
-	var chat map[string]any
-	if len(req.Payload) == 0 || json.Unmarshal(req.Payload, &chat) != nil || chat == nil {
+	var message map[string]any
+	if len(req.Payload) == 0 || json.Unmarshal(req.Payload, &message) != nil || message == nil {
 		return pluginapi.ExecutorResponse{}, pluginabi.NewError("invalid_request", "invalid token count payload", http.StatusBadRequest)
 	}
-	messages, _ := chat["messages"].([]any)
+	messages, _ := message["messages"].([]any)
 	total := int64(0)
 	for _, value := range messages {
 		raw, err := json.Marshal(value)
@@ -259,5 +231,5 @@ func countTokens(req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, err
 	if total == 0 {
 		total = int64(len(req.Payload)+3) / 4
 	}
-	return pluginapi.ExecutorResponse{Payload: []byte(fmt.Sprintf(`{"total_tokens":%d}`, total))}, nil
+	return pluginapi.ExecutorResponse{Payload: []byte(fmt.Sprintf(`{"input_tokens":%d}`, total))}, nil
 }

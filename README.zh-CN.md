@@ -29,7 +29,7 @@
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-OMC StepCode OAuth 为 CLIProxyAPI 增加 `stepcode` provider。插件复用 StepCode 浏览器登录后保存的 API Key，发现账号可用对话模型，执行 OpenAI 兼容对话，并读取 Step Plan 额度接口。
+OMC StepCode OAuth 为 CLIProxyAPI 增加 `stepcode` provider。插件复用 StepCode 浏览器登录后保存的 API Key，发现账号可用对话模型，执行 Anthropic Messages 请求，并读取 Step Plan 额度接口。
 
 插件支持两个登录入口：
 
@@ -43,7 +43,8 @@ OMC StepCode OAuth 为 CLIProxyAPI 增加 `stepcode` provider。插件复用 Ste
 - 使用与 StepCode 相同的浏览器 OAuth 云轮询流程。
 - 导入现有 StepCode `auth.json` 凭据。
 - 内置静态兜底模型目录，并按账号实时发现模型。
-- OpenAI 兼容对话补全，支持流式与非流式。
+- Anthropic Messages 执行，支持流式与非流式；CLIProxyAPI 负责转换 OpenAI 兼容客户端请求。
+- 支持 Step Explore（`step-explore`），包括审核通过账号的 30 天 Flash Pro 赠送体验。
 - Step Plan 配额、额度桶、重置时间与订阅信息。
 - 按凭证并发控制和模型排除。
 - 被动插件资源与内嵌 OMC 声明。

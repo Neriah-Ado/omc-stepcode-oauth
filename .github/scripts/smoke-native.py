@@ -61,7 +61,7 @@ def smoke(library, version):
         caps = registration["capabilities"]
         if not all(caps.get(name) for name in ("auth_provider", "model_provider", "executor", "quota_provider", "management_api")):
             raise ValueError("native registration is missing required capabilities")
-        if caps.get("executor_input_formats") != ["chat-completions"] or caps.get("executor_output_formats") != ["chat-completions"]:
+        if caps.get("executor_input_formats") != ["anthropic"] or caps.get("executor_output_formats") != ["anthropic"]:
             raise ValueError("native executor protocol declaration is invalid")
         if any(field(item, "name") == "stepcode_auth_path" for item in field(registration["metadata"], "config_fields", [])):
             raise ValueError("native registration still advertises an unused config field")

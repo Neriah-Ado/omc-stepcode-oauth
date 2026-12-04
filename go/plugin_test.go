@@ -33,24 +33,41 @@ func TestParseStepModelsFiltersNonChat(t *testing.T) {
 	}
 }
 
-func TestNormalizeChatUsesSystemAndMaxTokens(t *testing.T) {
-	chat := map[string]any{
-		"max_completion_tokens": 64,
-		"messages": []any{
-			map[string]any{"role": "developer", "content": "be concise"},
-			map[string]any{"role": "user", "content": "ping"},
-		},
+func TestPrepareRequestUsesMessagesProtocol(t *testing.T) {
+	req := pluginapi.ExecutorRequest{
+		Model:       "step-5",
+		StorageJSON: syntheticCredential(),
+		Payload:     []byte(`{"model":"step-5","max_tokens":64,"messages":[{"role":"user","content":"ping"}]}`),
 	}
-	normalizeChat(chat)
-	if chat["max_tokens"] != 64 {
-		t.Fatalf("max_tokens = %#v", chat["max_tokens"])
+	plan, err := prepareRequest(req, fakeSender{do: func(pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+		t.Fatal("fallback model lookup must not call upstream")
+		return pluginapi.HTTPResponse{}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, exists := chat["max_completion_tokens"]; exists {
-		t.Fatal("max_completion_tokens was not removed")
+	if !strings.HasSuffix(plan.HTTP.URL, "/step_plan/v1/messages") {
+		t.Fatalf("upstream URL = %q", plan.HTTP.URL)
 	}
-	messages := chat["messages"].([]any)
-	if messages[0].(map[string]any)["role"] != "system" {
-		t.Fatalf("first role = %#v", messages[0])
+	if got := plan.HTTP.Headers.Get("Anthropic-Version"); got != "2023-06-01" {
+		t.Fatalf("Anthropic-Version = %q", got)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(plan.HTTP.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["model"] != "step-5" || body["max_tokens"] != float64(64) || body["stream"] != false {
+		t.Fatalf("Messages body = %#v", body)
+	}
+}
+
+func TestParseStepModelsIncludesStepExplore(t *testing.T) {
+	models, err := parseStepModels([]byte(`{"data":[{"id":"step-explore","model_type":"探索模型","max_input_tokens":1048576,"max_output_tokens":64000,"enable_reason":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0].ID != "step-explore" || models[0].Context != 1048576 {
+		t.Fatalf("Step Explore model = %+v", models)
 	}
 }
 
@@ -81,10 +98,10 @@ func TestRegistrationDeclaresOAuthExecutorAndQuota(t *testing.T) {
 			t.Fatalf("capability %s = %#v", key, capabilities[key])
 		}
 	}
-	if got := capabilities["executor_input_formats"].([]string); len(got) != 1 || got[0] != "chat-completions" {
+	if got := capabilities["executor_input_formats"].([]string); len(got) != 1 || got[0] != "anthropic" {
 		t.Fatalf("executor input formats = %#v", got)
 	}
-	if got := capabilities["executor_output_formats"].([]string); len(got) != 1 || got[0] != "chat-completions" {
+	if got := capabilities["executor_output_formats"].([]string); len(got) != 1 || got[0] != "anthropic" {
 		t.Fatalf("executor output formats = %#v", got)
 	}
 	metadata := registration["metadata"].(pluginapi.Metadata)
@@ -151,19 +168,37 @@ func TestQuotaMapsWindowsAndPreservesLargeCredits(t *testing.T) {
 	}
 }
 
+func TestQuotaMapsGiftedBucket(t *testing.T) {
+	sender := fakeSender{do: func(pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
+		body := []byte(`{"schema_version":1,"plan":{"name":"Flash Pro Gift"},"quota":{"allowed":true,"windows":[],"credit_buckets":[{"type":"gift","total":"400000000","remaining":"300000000","used_percent":25}]}}`)
+		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Body: body}, nil
+	}}
+	response, err := quotaFetch(pluginapi.QuotaFetchRequest{StorageJSON: syntheticCredential()}, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Groups) != 1 || len(response.Groups[0].Buckets) != 1 {
+		t.Fatalf("quota groups = %+v", response.Groups)
+	}
+	bucket := response.Groups[0].Buckets[0]
+	if bucket.Window != "gift" || bucket.RemainingFraction != 0.75 || bucket.Description != "300000000 / 400000000 credits left" {
+		t.Fatalf("gifted bucket = %+v", bucket)
+	}
+}
+
 func TestCountTokensReturnsNonzeroEstimate(t *testing.T) {
 	response, err := countTokens(pluginapi.ExecutorRequest{Payload: []byte(`{"messages":[{"role":"user","content":"hello world"}]}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var payload struct {
-		TotalTokens int64 `json:"total_tokens"`
+		InputTokens int64 `json:"input_tokens"`
 	}
 	if err := json.Unmarshal(response.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.TotalTokens <= 0 {
-		t.Fatalf("token estimate = %d", payload.TotalTokens)
+	if payload.InputTokens <= 0 {
+		t.Fatalf("token estimate = %d", payload.InputTokens)
 	}
 }
 

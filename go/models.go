@@ -93,7 +93,7 @@ func parseStepModels(raw []byte) ([]stepModel, error) {
 		if id == "" || seen[id] || modelExcluded(id) {
 			continue
 		}
-		if item.ModelType != "" && item.ModelType != "大语言模型" && item.ModelType != "路由模型" {
+		if id != "step-explore" && item.ModelType != "" && item.ModelType != "大语言模型" && item.ModelType != "路由模型" {
 			continue
 		}
 		seen[id] = true

@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "plugin_id": "omc-stepcode-oauth",
-  "plugin_version": "0.1.1",
+  "plugin_version": "0.2.0",
   "i18n": {
     "description": {
-      "zh": "将 StepCode 客户端登录态和套餐额度接入 CLIProxyAPI，支持 Step Plan 国内/海外 OAuth、模型发现、OpenAI 兼容对话和配额查询。",
-      "en": "Brings StepCode client credentials and plan quota into CLIProxyAPI with mainland and overseas Step Plan OAuth, model discovery, OpenAI-compatible chat, and usage reporting.",
-      "zh-Hant": "將 StepCode 用戶端登入態與套餐額度接入 CLIProxyAPI，支援 Step Plan 國內/海外 OAuth、模型發現、OpenAI 相容對話與配額查詢。",
-      "ms": "Membawa kelayakan dan kuota pelan StepCode ke CLIProxyAPI dengan OAuth Step Plan tempatan dan luar negara, penemuan model, sembang serasi OpenAI, dan laporan penggunaan."
+      "zh": "将 StepCode 客户端登录态和套餐额度接入 CLIProxyAPI，支持 Step Plan 国内/海外 OAuth、Step Explore 赠送体验、Anthropic Messages 对话和配额查询。",
+      "en": "Brings StepCode client credentials and plan quota into CLIProxyAPI with mainland and overseas Step Plan OAuth, Step Explore gifted access, Anthropic Messages chat, and usage reporting.",
+      "zh-Hant": "將 StepCode 用戶端登入態與套餐額度接入 CLIProxyAPI，支援 Step Plan 國內/海外 OAuth、Step Explore 贈送體驗、Anthropic Messages 對話與配額查詢。",
+      "ms": "Membawa kelayakan dan kuota pelan StepCode ke CLIProxyAPI dengan OAuth Step Plan tempatan dan luar negara, akses hadiah Step Explore, sembang Anthropic Messages, dan laporan penggunaan."
     }
   }
 }
