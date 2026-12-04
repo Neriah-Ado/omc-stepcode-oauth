@@ -67,10 +67,7 @@ func callJSON(sender httpSender, method, target string, headers http.Header, bod
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		message := strings.TrimSpace(string(resp.Body))
-		if len(message) > 400 {
-			message = message[:400]
-		}
+		message := upstreamMessage(resp.Body, fmt.Sprintf("HTTP %d", resp.StatusCode))
 		return nil, &upstreamError{Status: resp.StatusCode, Message: message}
 	}
 	return resp.Body, nil
@@ -81,4 +78,31 @@ func decodeObject(raw []byte, out any) error {
 		return errors.New("empty JSON response")
 	}
 	return json.Unmarshal(raw, out)
+}
+
+func upstreamMessage(body []byte, fallback string) string {
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) == nil {
+		candidates := []any{payload["desc"], payload["message"]}
+		if object, ok := payload["error"].(map[string]any); ok {
+			candidates = append(candidates, object["message"])
+		}
+		for _, candidate := range candidates {
+			if text, ok := candidate.(string); ok {
+				text = strings.Map(func(r rune) rune {
+					if r < 32 || r == 127 {
+						return -1
+					}
+					return r
+				}, strings.TrimSpace(text))
+				if text != "" {
+					if len(text) > 500 {
+						text = text[:500]
+					}
+					return text
+				}
+			}
+		}
+	}
+	return fallback
 }

@@ -2,8 +2,8 @@ package main
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
+	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -32,12 +32,11 @@ var siteSpecs = []siteSpec{
 }
 
 type pluginConfig struct {
-	Site             string   `yaml:"site"`
-	MaxConcurrency   int      `yaml:"max_concurrency"`
-	AppVersion       string   `yaml:"app_version"`
-	CLIVersion       string   `yaml:"cli_version"`
-	StepCodeAuthPath string   `yaml:"stepcode_auth_path"`
-	ExcludeModels    []string `yaml:"exclude_models"`
+	Site           string   `yaml:"site"`
+	MaxConcurrency int      `yaml:"max_concurrency"`
+	AppVersion     string   `yaml:"app_version"`
+	CLIVersion     string   `yaml:"cli_version"`
+	ExcludeModels  []string `yaml:"exclude_models"`
 }
 
 var configState struct {
@@ -50,14 +49,12 @@ func init() {
 }
 
 func defaultConfig() pluginConfig {
-	home, _ := os.UserHomeDir()
 	return pluginConfig{
-		Site:             sitePlan,
-		MaxConcurrency:   3,
-		AppVersion:       defaultAppVersion,
-		CLIVersion:       defaultCLIVersion,
-		StepCodeAuthPath: filepath.Join(home, ".stepcode", "auth.json"),
-		ExcludeModels:    []string{},
+		Site:           sitePlan,
+		MaxConcurrency: 3,
+		AppVersion:     defaultAppVersion,
+		CLIVersion:     defaultCLIVersion,
+		ExcludeModels:  []string{},
 	}
 }
 
@@ -84,23 +81,60 @@ func configure(raw []byte) error {
 	if _, ok := siteFor(cfg.Site); !ok {
 		return errors.New("site must be step_plan or step_plan_oversea")
 	}
-	if cfg.MaxConcurrency <= 0 || cfg.MaxConcurrency > 100 {
-		cfg.MaxConcurrency = 3
+	if cfg.MaxConcurrency < 1 || cfg.MaxConcurrency > 100 {
+		return errors.New("max_concurrency must be between 1 and 100")
 	}
-	if cfg.AppVersion == "" {
-		cfg.AppVersion = defaultAppVersion
+	var err error
+	if cfg.AppVersion, err = cleanVersion(cfg.AppVersion, "app_version"); err != nil {
+		return err
 	}
-	if cfg.CLIVersion == "" {
-		cfg.CLIVersion = defaultCLIVersion
+	if cfg.CLIVersion, err = cleanVersion(cfg.CLIVersion, "cli_version"); err != nil {
+		return err
 	}
-	if cfg.StepCodeAuthPath == "" {
-		home, _ := os.UserHomeDir()
-		cfg.StepCodeAuthPath = filepath.Join(home, ".stepcode", "auth.json")
+	if cfg.ExcludeModels, err = cleanModelList(cfg.ExcludeModels); err != nil {
+		return err
 	}
 	configState.Lock()
 	configState.value = cfg
 	configState.Unlock()
 	return nil
+}
+
+var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
+
+func cleanVersion(value, field string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 32 {
+		return "", fmt.Errorf("%s must be a version string of at most 32 characters", field)
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && r != '.' && r != '-' && r != '+' && r != '_' {
+			return "", fmt.Errorf("%s must be a version string", field)
+		}
+	}
+	return value, nil
+}
+
+func cleanModelList(values []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, raw := range values {
+		for _, part := range strings.Split(raw, ",") {
+			id := strings.ToLower(strings.TrimSpace(part))
+			if id == "" {
+				continue
+			}
+			if !modelIDPattern.MatchString(id) {
+				return nil, fmt.Errorf("exclude_models entry %q is not a model id", part)
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func siteFor(id string) (siteSpec, bool) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -18,6 +19,8 @@ import (
 )
 
 const staticRefreshToken = "step-static-credential"
+
+var flowIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 type loginState struct {
 	AccessToken  string `json:"accessToken"`
@@ -57,16 +60,26 @@ func readCredential(raw []byte) (credential, error) {
 	if len(raw) == 0 || decodeObject(raw, &c) != nil || c.Type != credentialProvider || strings.TrimSpace(c.Access) == "" {
 		return c, errors.New("invalid StepCode credential")
 	}
+	if err := normalizeCredential(&c); err != nil {
+		return credential{}, err
+	}
+	return c, nil
+}
+
+func normalizeCredential(c *credential) error {
 	if c.Refresh == "" {
 		c.Refresh = staticRefreshToken
 	}
 	if c.Expires == 0 {
 		c.Expires = 9223372036854775807
 	}
-	if _, ok := siteFor(c.Profile); !ok {
+	if strings.TrimSpace(c.Profile) == "" {
 		c.Profile = sitePlan
 	}
-	return c, nil
+	if _, ok := siteFor(c.Profile); !ok {
+		return errors.New("invalid StepCode profile")
+	}
+	return nil
 }
 
 func parseAuth(req pluginapi.AuthParseRequest) pluginapi.AuthParseResponse {
@@ -80,20 +93,14 @@ func parseAuth(req pluginapi.AuthParseRequest) pluginapi.AuthParseResponse {
 		}
 		c = wrapper.Step
 		c.Type = credentialProvider
-		if c.Refresh == "" {
-			c.Refresh = staticRefreshToken
-		}
-		if c.Expires == 0 {
-			c.Expires = 9223372036854775807
-		}
-		if _, ok := siteFor(c.Profile); !ok {
-			c.Profile = sitePlan
+		if err := normalizeCredential(&c); err != nil {
+			return pluginapi.AuthParseResponse{Handled: false}
 		}
 	}
 	raw, _ := json.Marshal(c)
 	name := req.FileName
 	if name == "" {
-		name = "stepcode-" + shortID(c.Access) + ".json"
+		name = "stepcode-" + shortID(c.Profile+"\x00"+c.Access) + ".json"
 	}
 	return pluginapi.AuthParseResponse{Handled: true, Auth: authData(c, name, "StepCode "+siteName(c.Profile), raw)}
 }
@@ -101,7 +108,7 @@ func parseAuth(req pluginapi.AuthParseRequest) pluginapi.AuthParseResponse {
 func authData(c credential, fileName, label string, raw []byte) pluginapi.AuthData {
 	return pluginapi.AuthData{
 		Provider:    credentialProvider,
-		ID:          "stepcode-" + shortID(c.Access),
+		ID:          "stepcode-" + shortID(c.Profile+"\x00"+c.Access),
 		FileName:    fileName,
 		Label:       label,
 		StorageJSON: raw,
@@ -144,7 +151,6 @@ func startLogin(req pluginapi.AuthLoginStartRequest, sender httpSender) (plugina
 	if err != nil {
 		return out, errors.New("cannot generate login state")
 	}
-	expires := time.Now().Add(5 * time.Minute)
 	headers := http.Header{"Authorization": {"Bearer " + pollToken}}
 	body := map[string]any{
 		"profile": spec.ID,
@@ -166,9 +172,13 @@ func startLogin(req pluginapi.AuthLoginStartRequest, sender httpSender) (plugina
 		Status          int     `json:"status"`
 		Desc            string  `json:"desc"`
 	}
-	if decodeObject(raw, &answer) != nil || answer.FlowID == "" {
-		return out, errors.New("StepCode returned no login flow")
+	if decodeObject(raw, &answer) != nil || answer.Status != 0 || !flowIDPattern.MatchString(answer.FlowID) {
+		return out, errors.New("StepCode returned an invalid login flow")
 	}
+	if answer.PollIntervalSec < 1 || answer.ExpiresAt <= time.Now().Unix() {
+		return out, errors.New("StepCode returned an invalid login deadline")
+	}
+	expires := time.Unix(answer.ExpiresAt, 0).UTC()
 	loginFlows.Lock()
 	loginFlows.items[state] = pendingLogin{PollToken: pollToken, Site: spec.ID, FlowID: answer.FlowID, ExpiresAt: expires}
 	loginFlows.Unlock()
@@ -188,6 +198,9 @@ func pollLogin(req pluginapi.AuthLoginPollRequest, sender httpSender) (pluginapi
 		return pending, errors.New("StepCode sign-in state is gone; sign in again")
 	}
 	if time.Now().After(flow.ExpiresAt) {
+		loginFlows.Lock()
+		delete(loginFlows.items, req.State)
+		loginFlows.Unlock()
 		return pending, errors.New("StepCode sign-in expired; sign in again")
 	}
 	spec, _ := siteFor(flow.Site)
@@ -200,6 +213,7 @@ func pollLogin(req pluginapi.AuthLoginPollRequest, sender httpSender) (pluginapi
 		return pending, err
 	}
 	var answer struct {
+		Status     int    `json:"status"`
 		State      string `json:"state"`
 		Reason     string `json:"reason"`
 		UID        string `json:"uid"`
@@ -214,13 +228,16 @@ func pollLogin(req pluginapi.AuthLoginPollRequest, sender httpSender) (pluginapi
 			} `json:"login"`
 		} `json:"credential"`
 	}
-	if decodeObject(raw, &answer) != nil {
+	if decodeObject(raw, &answer) != nil || answer.Status != 0 {
 		return pending, errors.New("StepCode returned an invalid login poll response")
 	}
 	switch answer.State {
 	case "pending":
 		return pending, nil
 	case "failed":
+		loginFlows.Lock()
+		delete(loginFlows.items, req.State)
+		loginFlows.Unlock()
 		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusError, Message: "StepCode sign-in was denied"}, nil
 	case "ready":
 		if answer.Credential.APIKey == "" {
@@ -234,7 +251,7 @@ func pollLogin(req pluginapi.AuthLoginPollRequest, sender httpSender) (pluginapi
 		loginFlows.Lock()
 		delete(loginFlows.items, req.State)
 		loginFlows.Unlock()
-		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusSuccess, Auth: authData(c, "stepcode-"+shortID(c.Access)+".json", "StepCode "+spec.Name, rawCredential)}, nil
+		return pluginapi.AuthLoginPollResponse{Status: pluginapi.AuthLoginStatusSuccess, Auth: authData(c, "stepcode-"+shortID(spec.ID+"\x00"+c.Access)+".json", "StepCode "+spec.Name, rawCredential)}, nil
 	default:
 		return pending, errors.New("StepCode returned an unknown login state")
 	}
@@ -246,5 +263,5 @@ func refreshCredential(req pluginapi.AuthRefreshRequest) (pluginapi.AuthRefreshR
 		return pluginapi.AuthRefreshResponse{}, err
 	}
 	raw, _ := json.Marshal(c)
-	return pluginapi.AuthRefreshResponse{Auth: authData(c, "stepcode-"+shortID(c.Access)+".json", "StepCode "+siteName(c.Profile), raw)}, nil
+	return pluginapi.AuthRefreshResponse{Auth: authData(c, "stepcode-"+shortID(c.Profile+"\x00"+c.Access)+".json", "StepCode "+siteName(c.Profile), raw)}, nil
 }

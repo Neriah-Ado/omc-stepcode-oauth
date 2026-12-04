@@ -77,7 +77,6 @@ plugins:
 | `max_concurrency` | integer | `3` | 每凭证 1–100 个并发请求 |
 | `app_version` | string | `1.4.2` | 上游收到的 StepCode 客户端版本 |
 | `cli_version` | string | `1.4.2` | 上游收到的 StepCode CLI 版本 |
-| `stepcode_auth_path` | string | `~/.stepcode/auth.json` | 可选的手动导入来源 |
 | `exclude_models` | array | `[]` | 不参与路由的模型 ID |
 
 ## 开发

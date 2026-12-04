@@ -78,7 +78,6 @@ Open the `Step Plan` or `Step Plan Oversea` OAuth card in the panel. You can als
 | `max_concurrency` | integer | `3` | 1–100 requests per credential |
 | `app_version` | string | `1.4.2` | StepCode client version sent upstream |
 | `cli_version` | string | `1.4.2` | StepCode CLI version reported upstream |
-| `stepcode_auth_path` | string | `~/.stepcode/auth.json` | Optional manual-import source |
 | `exclude_models` | array | `[]` | Model ids hidden from routing |
 
 ## Development

@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -85,11 +85,12 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 	out.Subscription = &pluginapi.QuotaSubscription{Plan: planName, TierName: spec.Name}
 	group := pluginapi.QuotaGroup{DisplayName: spec.Name}
 	for _, bucket := range usage.Quota.CreditBuckets {
-		total, _ := strconv.ParseFloat(bucket.Total, 64)
-		remaining, _ := strconv.ParseFloat(bucket.Remaining, 64)
+		total := parseCredit(bucket.Total)
+		remaining := parseCredit(bucket.Remaining)
 		fraction := 0.0
-		if total > 0 {
-			fraction = math.Max(0, math.Min(1, remaining/total))
+		if total.Sign() > 0 {
+			value, _ := new(big.Rat).Quo(remaining, total).Float64()
+			fraction = math.Max(0, math.Min(1, value))
 		}
 		item := pluginapi.QuotaBucket{
 			Window:            bucket.Type,
@@ -100,7 +101,23 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 			item.ResetTime = time.UnixMilli(bucket.ResetsAtMS).UTC().Format(time.RFC3339)
 		}
 		group.Buckets = append(group.Buckets, item)
-		out.Summary = append(out.Summary, pluginapi.QuotaMetric{Key: bucket.Type, Label: bucket.Type, Value: remaining, Unit: "credits", Format: "number"})
+		value, _ := remaining.Float64()
+		out.Summary = append(out.Summary, pluginapi.QuotaMetric{Key: bucket.Type, Label: bucket.Type, Value: value, Unit: "credits", Format: "number"})
+	}
+	for _, window := range usage.Quota.Windows {
+		if window.ID == "" {
+			continue
+		}
+		used := math.Max(0, math.Min(100, window.UsedPercent))
+		item := pluginapi.QuotaBucket{
+			Window:            window.ID,
+			RemainingFraction: 1 - used/100,
+			Description:       fmt.Sprintf("%.1f%% used", used),
+		}
+		if window.ResetsAtMS > 0 {
+			item.ResetTime = time.UnixMilli(window.ResetsAtMS).UTC().Format(time.RFC3339)
+		}
+		group.Buckets = append(group.Buckets, item)
 	}
 	if len(group.Buckets) == 0 {
 		group.Buckets = append(group.Buckets, pluginapi.QuotaBucket{Window: "Credits", Description: "0 credits left"})
@@ -109,11 +126,23 @@ func quotaFetch(req pluginapi.QuotaFetchRequest, sender httpSender) (pluginapi.Q
 	return out, nil
 }
 
-func formatCredit(value float64) string {
-	if value == math.Trunc(value) {
-		return strconv.FormatInt(int64(value), 10)
+func parseCredit(value string) *big.Rat {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return new(big.Rat)
 	}
-	return strings.TrimRight(strings.TrimRight(strconv.FormatFloat(value, 'f', 2, 64), "0"), ".")
+	parsed, ok := new(big.Rat).SetString(value)
+	if !ok {
+		return new(big.Rat)
+	}
+	return parsed
+}
+
+func formatCredit(value *big.Rat) string {
+	if value.IsInt() {
+		return value.Num().String()
+	}
+	return strings.TrimRight(strings.TrimRight(value.FloatString(2), "0"), ".")
 }
 
 func pluginabiError(code, message string, status int) error {

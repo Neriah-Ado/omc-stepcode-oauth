@@ -8,7 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.1.0"
+var pluginVersion = "0.1.1"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -70,7 +70,6 @@ func registration() any {
 				{Name: "max_concurrency", Type: pluginapi.ConfigFieldTypeInteger, Default: 3, Description: "Maximum simultaneous requests per credential."},
 				{Name: "app_version", Type: pluginapi.ConfigFieldTypeString, Default: defaultAppVersion, Description: "StepCode client version sent in User-Agent and x-step-client-version."},
 				{Name: "cli_version", Type: pluginapi.ConfigFieldTypeString, Default: defaultCLIVersion, Description: "StepCode CLI version reported to the provider."},
-				{Name: "stepcode_auth_path", Type: pluginapi.ConfigFieldTypeString, Default: defaultConfig().StepCodeAuthPath, Description: "Optional path to the StepCode auth.json used for manual import."},
 				{Name: "exclude_models", Type: pluginapi.ConfigFieldTypeArray, Default: []string{}, Description: "Model ids this plugin never advertises."},
 			},
 		},
@@ -79,8 +78,8 @@ func registration() any {
 			"model_provider":          true,
 			"executor":                true,
 			"executor_model_scope":    "oauth",
-			"executor_input_formats":  []string{"openai"},
-			"executor_output_formats": []string{"openai"},
+			"executor_input_formats":  []string{"chat-completions"},
+			"executor_output_formats": []string{"chat-completions"},
 			"quota_provider":          true,
 			"management_api":          true,
 		},
@@ -101,9 +100,7 @@ func handleMethod(method string, raw []byte) (any, error) {
 		}
 		return registration(), nil
 	case pluginabi.MethodPluginQuiesce, pluginabi.MethodPluginShutdown:
-		loginFlows.Lock()
-		loginFlows.items = map[string]pendingLogin{}
-		loginFlows.Unlock()
+		cleanupState()
 		return map[string]any{}, nil
 	case pluginabi.MethodAuthIdentifier:
 		return map[string]any{
@@ -195,7 +192,11 @@ func handleMethod(method string, raw []byte) (any, error) {
 		}
 		return executeStream(request.ExecutorRequest, request.CallbackID, request.StreamID, cpaSender{callbackID: request.CallbackID})
 	case pluginabi.MethodExecutorCountTokens:
-		return countTokens(), nil
+		var request pluginapi.ExecutorRequest
+		if err := unmarshal(raw, &request); err != nil {
+			return nil, err
+		}
+		return countTokens(request)
 	case pluginabi.MethodExecutorHTTPRequest:
 		return nil, pluginabi.NewError("not_supported", "unsupported executor HTTP request", http.StatusNotImplemented)
 	default:

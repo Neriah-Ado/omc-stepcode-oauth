@@ -40,7 +40,7 @@ type modelCacheEntry struct {
 	Models []stepModel
 }
 
-func modelKey(c credential) string { return c.Profile + "\x00" + c.UID }
+func modelKey(c credential) string { return c.Profile + "\x00" + shortID(c.Access) }
 
 func fetchModels(sender httpSender, c credential, force bool) ([]stepModel, error) {
 	key := modelKey(c)
@@ -176,13 +176,15 @@ func modelInfo(model stepModel) pluginapi.ModelInfo {
 		DisplayName:                model.Name,
 		Object:                     "model",
 		OwnedBy:                    credentialProvider,
-		Type:                       credentialProvider,
+		Type:                       "chat",
 		ContextLength:              model.Context,
 		InputTokenLimit:            model.Context,
 		OutputTokenLimit:           model.Output,
+		MaxCompletionTokens:        model.Output,
 		SupportedInputModalities:   modalities,
 		SupportedOutputModalities:  []string{"text"},
-		SupportedGenerationMethods: []string{"chat.completions"},
+		SupportedGenerationMethods: []string{"chat"},
+		UserDefined:                true,
 	}
 	if len(model.Efforts) > 0 {
 		info.Thinking = &pluginapi.ThinkingSupport{Levels: append([]string(nil), model.Efforts...)}
