@@ -45,7 +45,7 @@ The plugin supports two login entries:
 - Import of an existing StepCode `auth.json` credential.
 - Static fallback catalog and live per-account model discovery.
 - Anthropic Messages execution with streaming and non-streaming support; CLIProxyAPI translates OpenAI-compatible client requests.
-- Step Explore (`step-explore`) support for approved accounts, including the gifted 30-day Flash Pro experience.
+- Step Explore (`step-explore`) support for approved accounts, including the gifted 30-day Flash Pro experience, which is drawn from the same Step Plan credit pool.
 - Step Plan quota, credit buckets, reset time, and subscription metadata.
 - Per-credential concurrency and model exclusions.
 - Passive plugin resources and an embedded OMC declaration.

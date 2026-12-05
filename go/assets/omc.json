@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "plugin_id": "omc-stepcode-oauth",
-  "plugin_version": "0.2.0",
+  "plugin_version": "0.2.1",
   "i18n": {
     "description": {
       "zh": "将 StepCode 客户端登录态和套餐额度接入 CLIProxyAPI，支持 Step Plan 国内/海外 OAuth、Step Explore 赠送体验、Anthropic Messages 对话和配额查询。",

@@ -44,7 +44,7 @@ OMC StepCode OAuth 为 CLIProxyAPI 增加 `stepcode` provider。插件复用 Ste
 - 导入现有 StepCode `auth.json` 凭据。
 - 内置静态兜底模型目录，并按账号实时发现模型。
 - Anthropic Messages 执行，支持流式与非流式；CLIProxyAPI 负责转换 OpenAI 兼容客户端请求。
-- 支持 Step Explore（`step-explore`），包括审核通过账号的 30 天 Flash Pro 赠送体验。
+- 支持 Step Explore（`step-explore`），包括审核通过账号的 30 天 Flash Pro 赠送体验，该额度从同一个 Step Plan Credit 池扣减。
 - Step Plan 配额、额度桶、重置时间与订阅信息。
 - 按凭证并发控制和模型排除。
 - 被动插件资源与内嵌 OMC 声明。

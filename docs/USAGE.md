@@ -48,13 +48,25 @@ The plugin executes the upstream Anthropic Messages API at `{profile}/v1/message
 
 ## Gifted Step Explore access
 
-Approved Step Explore accounts can call `step-explore` through the same `stepcode` credential. Step Explore only supports Anthropic Messages, which is why this plugin uses `{profile}/v1/messages` for every model request. The model is advertised only when Step's model list returns it for the authenticated account.
+Step Explore is the model a gifted entitlement unlocks. An approved account that had no active Step Plan subscription when it was approved receives a gifted 30-day Flash Pro allowance instead.
 
-Step Explore consumes Step Plan Credit. If the account had no active subscription when approved, the gifted 30-day Flash Pro entitlement is used automatically; no separate token, endpoint, or quota-selection header is required.
+Two facts make that work here:
+
+- Step Explore only answers the Anthropic Messages protocol; a Chat Completions request to it returns HTTP 400. This plugin therefore sends every model request to `{profile}/v1/messages`, and CLIProxyAPI converts the client protocol on both sides.
+- The gifted allowance is not a separate credential. It is drawn from the same account's Step Plan credit pool, so the same `stepcode` API key, the same `/v1/messages` endpoint, and the same model id are used. No extra token, endpoint, or quota-selection header is required.
+
+`step-explore` is advertised only when Step's model list returns it for the authenticated account, so an account without the entitlement never sees a model it cannot call.
+
+Confirm the gifted model is offered:
+
+```sh
+curl http://127.0.0.1:8317/v1/models \
+  -H "Authorization: Bearer $CPA_API_KEY" | grep step-explore
+```
 
 ## Quota
 
-The plugin reads `{profile}/v1/usage` with the same credential used for model requests. The panel shows the plan name and every credit bucket returned by Step, including subscription, top-up, and gifted buckets.
+The plugin reads `{profile}/v1/usage` with the same credential used for model requests. The panel shows the plan name and every credit bucket Step returns, including subscription, top-up, and gifted buckets, with each bucket's remaining amount, reset time, and expiry.
 
 ## Troubleshooting
 

@@ -186,6 +186,51 @@ func TestQuotaMapsGiftedBucket(t *testing.T) {
 	}
 }
 
+func TestStreamFramerRebuildsOneDataEventPerUpstreamEvent(t *testing.T) {
+	framer := streamFramer{dataOnly: true}
+	var frames [][]byte
+	frames = append(frames, framer.next([]byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"))...)
+	frames = append(frames, framer.next([]byte("event: content_block_delta\ndata: {\"type\":\"content_b"))...)
+	frames = append(frames, framer.next([]byte("lock_delta\"}\n\n"))...)
+	if len(frames) != 2 {
+		t.Fatalf("frames = %d, want 2: %q", len(frames), frames)
+	}
+	if got := string(frames[0]); got != "data: {\"type\":\"message_start\"}\n\n" {
+		t.Fatalf("first frame = %q", got)
+	}
+	if got := string(frames[1]); got != "data: {\"type\":\"content_block_delta\"}\n\n" {
+		t.Fatalf("second frame = %q", got)
+	}
+	for _, frame := range frames {
+		if !strings.HasPrefix(string(frame), "data: ") {
+			t.Fatalf("frame does not start with a data prefix: %q", frame)
+		}
+	}
+}
+
+func TestStreamFramerRawModeForwardsUpstreamBytesUnchanged(t *testing.T) {
+	framer := streamFramer{}
+	raw := []byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\n")
+	frames := framer.next(raw)
+	if len(frames) != 1 || string(frames[0]) != string(raw) {
+		t.Fatalf("raw frames = %q", frames)
+	}
+}
+
+func TestDataFramedChunksFollowsClientProtocol(t *testing.T) {
+	messages := pluginapi.ExecutorRequest{Metadata: map[string]any{"request_path": "/v1/messages"}}
+	if dataFramedChunks(messages) {
+		t.Fatal("a Messages client must consume the upstream SSE untouched")
+	}
+	openai := pluginapi.ExecutorRequest{Metadata: map[string]any{"request_path": "/v1/chat/completions"}}
+	if !dataFramedChunks(openai) {
+		t.Fatal("a non-Messages client needs data-framed chunks")
+	}
+	if !dataFramedChunks(pluginapi.ExecutorRequest{}) {
+		t.Fatal("a request without a recorded path needs data-framed chunks")
+	}
+}
+
 func TestCountTokensReturnsNonzeroEstimate(t *testing.T) {
 	response, err := countTokens(pluginapi.ExecutorRequest{Payload: []byte(`{"messages":[{"role":"user","content":"hello world"}]}`)})
 	if err != nil {

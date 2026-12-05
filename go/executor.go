@@ -158,23 +158,37 @@ func executeStream(req pluginapi.ExecutorRequest, callbackID, streamID string, s
 		release()
 		return nil, classifyFailure(response.StatusCode, body)
 	}
-	go pumpStream(response.StreamID, streamID, release)
-	return map[string]any{"status_code": response.StatusCode, "headers": response.Headers, "stream_id": streamID}, nil
+	go pumpStream(response.StreamID, streamID, dataFramedChunks(req), release)
+	return map[string]any{"headers": response.Headers}, nil
 }
 
-func pumpStream(source, target string, release func()) {
+func pumpStream(source, target string, dataOnly bool, release func()) {
 	defer release()
 	defer closeHostStream(source)
+	framer := streamFramer{dataOnly: dataOnly}
+	emit := func(payload []byte) bool {
+		if len(payload) == 0 {
+			return true
+		}
+		return emitStreamChunk(target, payload) == nil
+	}
 	for {
 		chunk, err := readHostStream(source)
 		if err != nil {
 			closeStream(target, "StepCode upstream stream failed")
 			return
 		}
-		if len(chunk.Payload) > 0 && emitStreamChunk(target, chunk.Payload) != nil {
-			return
+		for _, frame := range framer.next(chunk.Payload) {
+			if !emit(frame) {
+				return
+			}
 		}
 		if chunk.Done {
+			for _, frame := range framer.flush() {
+				if !emit(frame) {
+					return
+				}
+			}
 			closeStream(target, "")
 			return
 		}
