@@ -34,5 +34,11 @@ func handleManagementResource(req pluginapi.ManagementRequest) (pluginapi.Manage
 	default:
 		return pluginapi.ManagementResponse{StatusCode: http.StatusNotFound}, nil
 	}
-	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: http.Header{"Content-Type": []string{contentType}}, Body: body}, nil
+	headers := http.Header{
+		"Content-Type":            []string{contentType},
+		"X-Content-Type-Options":  []string{"nosniff"},
+		"Content-Security-Policy": []string{"default-src 'none'; frame-ancestors 'none'; sandbox"},
+		"Cache-Control":           []string{"public, max-age=300"},
+	}
+	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Headers: headers, Body: body}, nil
 }

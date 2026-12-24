@@ -57,6 +57,7 @@ credential. The plugin accepts both the wrapped StepCode shape and its own
 ## Features
 
 - Browser OAuth through the same cloud-polled flow used by StepCode.
+- Passport session refresh for browser-created credentials; API-key-only legacy credentials require reauthentication.
 - Import of an existing StepCode `auth.json` credential.
 - Static fallback catalog and live per-account model discovery.
 - Anthropic Messages execution with streaming and non-streaming support;
@@ -72,7 +73,7 @@ credential. The plugin accepts both the wrapped StepCode shape and its own
 
 - CLIProxyAPI `v8.1.15` or newer with dynamic plugin support.
 - A StepCode account with an active Step Plan or usable credits.
-- Go `1.27.1+` with `CGO_ENABLED=1` only when building from source.
+- Go `1.27.5+` with `CGO_ENABLED=1` only when building from source.
 
 ## Installation
 
@@ -111,9 +112,10 @@ Releases are created by GitHub Actions whenever a `v*` tag is pushed.
 
 ## Models and routing
 
-The plugin combines a shipped fallback catalog with live model discovery for the
-authenticated account. Non-chat models such as TTS, ASR, and realtime audio are
-intentionally filtered out.
+The live model list is authoritative for an authenticated account. The shipped
+catalog is used only before sign-in or when live discovery is unavailable.
+Non-chat models such as TTS, ASR, and realtime audio are intentionally filtered
+out.
 
 `step-explore` is advertised only when Step's model list returns it for the
 authenticated account, so an account without the entitlement never sees a model
@@ -126,6 +128,9 @@ Requests go to the selected profile's `/v1/messages` endpoint using the
 Anthropic Messages protocol. CLIProxyAPI translates OpenAI-compatible client
 requests and responses, so existing OpenAI clients continue to work without
 plugin-specific changes. Both streamed and non-streamed replies are supported.
+
+StepCode does not expose a verified token-count endpoint, so the plugin reports
+token counting as unsupported instead of returning an estimate.
 
 The plugin reads `{profile}/v1/usage` with the same credential used for model
 requests. The panel shows the plan name and every credit bucket Step returns,

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   PLUGIN_ID: omc-stepcode-oauth
@@ -25,8 +25,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
@@ -98,8 +98,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
@@ -164,7 +164,7 @@ jobs:
             --checksum "${ARCHIVE_NAME}.sha256" \
             --descriptor "${PLUGIN_ID}.omc.json" \
             --version "${VERSION}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ env.ARCHIVE_NAME }}
           path: |
@@ -173,7 +173,7 @@ jobs:
           if-no-files-found: error
       - name: Upload public plugin declaration
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: plugin-declaration
           path: |
@@ -181,29 +181,70 @@ jobs:
             ${{ env.PLUGIN_ID }}.omc.json.sha256
           if-no-files-found: error
 
+  windows-smoke:
+    name: Native Windows smoke ${{ matrix.arch }}
+    needs: [test, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: omc-stepcode-oauth_${{ needs.test.outputs.version }}_windows_${{ matrix.arch }}.zip
+          path: dist
+      - name: Verify archive checksum
+        shell: pwsh
+        run: |
+          $archive = "dist/omc-stepcode-oauth_${{ needs.test.outputs.version }}_windows_${{ matrix.arch }}.zip"
+          $expected = ((Get-Content "$archive.sha256" -Raw).Trim() -split '\s+')[0].ToLower()
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "Archive checksum mismatch" }
+      - name: Load DLL and verify ABI
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "dist/omc-stepcode-oauth_${{ needs.test.outputs.version }}_windows_${{ matrix.arch }}.zip" -DestinationPath dist/unpacked
+          python .github/scripts/smoke-native.py --library dist/unpacked/omc-stepcode-oauth.dll --version "${{ needs.test.outputs.version }}"
+
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, windows-smoke]
     runs-on: ubuntu-24.04
     concurrency:
       group: plugin-release-${{ github.ref }}
       cancel-in-progress: false
+    permissions:
+      contents: write
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go/go.mod
           cache: false
-      - uses: actions/download-artifact@v4
+      - name: Resolve release commit
+        id: source
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
-      - name: Verify release assets before publishing
-        run: python3 .github/scripts/release_metadata.py --tag "${GITHUB_REF_NAME}" --distribution dist
+      - name: Stage license notices
+        shell: bash
+        run: cp LICENSE NOTICE.md THIRD_PARTY_NOTICES.txt dist/
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -211,4 +252,4 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/publish_release.py --tag "${GITHUB_REF_NAME}" \
-            --repository "${GITHUB_REPOSITORY}" --distribution dist
+            --repository "${GITHUB_REPOSITORY}" --distribution dist --expected-sha "${{ steps.source.outputs.sha }}"

@@ -8,7 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.2.1"
+var pluginVersion = "0.3.0"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -51,7 +51,7 @@ func unmarshal(raw []byte, out any) error {
 		raw = []byte("{}")
 	}
 	if json.Unmarshal(raw, out) != nil {
-		return pluginabi.NewError("invalid_request", "invalid plugin request", http.StatusBadRequest)
+		return pluginabi.NewError(pluginabi.ErrorCodeRequestScoped, "invalid plugin request", http.StatusBadRequest)
 	}
 	return nil
 }
@@ -145,7 +145,7 @@ func handleMethod(method string, raw []byte) (any, error) {
 		if err := unmarshal(raw, &request); err != nil {
 			return nil, err
 		}
-		return refreshCredential(request.AuthRefreshRequest)
+		return refreshCredential(request.AuthRefreshRequest, cpaSender{callbackID: request.CallbackID})
 	case pluginabi.MethodManagementRegister:
 		return map[string]any{"resources": []map[string]any{
 			{"path": "/" + pluginLogo, "menu": "", "description": "OMC StepCode OAuth plugin mark."},
@@ -198,7 +198,7 @@ func handleMethod(method string, raw []byte) (any, error) {
 		}
 		return countTokens(request)
 	case pluginabi.MethodExecutorHTTPRequest:
-		return nil, pluginabi.NewError("not_supported", "unsupported executor HTTP request", http.StatusNotImplemented)
+		return nil, pluginabi.NewError(pluginabi.ErrorCodeNotImplemented, "unsupported executor HTTP request", http.StatusNotImplemented)
 	default:
 		return nil, pluginabi.NewError("unknown_method", "unknown plugin method", http.StatusNotImplemented)
 	}

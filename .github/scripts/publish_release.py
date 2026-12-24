@@ -7,7 +7,7 @@ from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
 
-from release_metadata import PLUGIN_ID, TARGETS, read_metadata, verify_distribution
+from release_metadata import NOTICE_FILES, PLUGIN_ID, ROOT, TARGETS, read_metadata, verify_checksum, verify_distribution, write_checksum
 
 
 class GitHub:
@@ -40,6 +40,30 @@ class GitHub:
         result = subprocess.run(["gh", "api", f"repos/{self.repository}/releases/{release_id}"], check=True, capture_output=True, text=True)
         return json.loads(result.stdout)
 
+    def tag_commit(self, tag):
+        result = subprocess.run(["gh", "api", f"repos/{self.repository}/git/ref/tags/{tag}"], check=True, capture_output=True, text=True)
+        obj = json.loads(result.stdout)["object"]
+        sha = obj.get("sha")
+        kind = obj.get("type")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("remote tag has an invalid object id")
+        for _ in range(4):
+            if kind != "tag":
+                return sha
+            result = subprocess.run(["gh", "api", f"repos/{self.repository}/git/tags/{sha}"], check=True, capture_output=True, text=True)
+            obj = json.loads(result.stdout)["object"]
+            sha = obj.get("sha")
+            kind = obj.get("type")
+            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+                raise ValueError("remote annotated tag has an invalid object id")
+        raise ValueError("remote tag annotation nesting is too deep")
+
+    def verify_tag(self, tag, expected_sha):
+        if not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
+            raise ValueError("expected commit sha is invalid")
+        if self.tag_commit(tag) != expected_sha:
+            raise ValueError("remote tag commit differs from the triggering commit")
+
     def create_draft(self, tag):
         subprocess.run(["gh", "release", "create", tag, "--repo", self.repository, "--draft", "--verify-tag", "--title", tag, "--generate-notes"], check=True)
 
@@ -56,12 +80,24 @@ class GitHub:
         return subprocess.run(["gh", "api", f"repos/{self.repository}/releases/assets/{asset_id}", "--header", "Accept: application/octet-stream"], check=True, capture_output=True).stdout
 
 
+def stage_notice_files(directory):
+    for name in NOTICE_FILES:
+        (directory / name).write_bytes((ROOT / name).read_bytes())
+
+
 def local_assets(directory, version):
     names = {f"{PLUGIN_ID}_{version}_{goos}_{goarch}.zip" for goos, goarch in TARGETS}
     names.add(f"{PLUGIN_ID}.omc.json")
+    names.update(NOTICE_FILES)
+    for name in names:
+        path = directory / name
+        if path.with_name(path.name + ".sha256").exists():
+            verify_checksum(path)
+        else:
+            write_checksum(path)
     sidecars = {name + ".sha256" for name in names}
-    checksums = "".join(sorted((directory / name).read_text(encoding="utf-8") for name in sidecars))
-    (directory / "checksums.txt").write_text(checksums, encoding="utf-8")
+    checksums = b"".join((directory / name).read_bytes() for name in sorted(sidecars))
+    (directory / "checksums.txt").write_bytes(checksums)
     return {name: directory / name for name in sorted(names | sidecars | {"checksums.txt"})}
 
 
@@ -122,10 +158,15 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--distribution", required=True, type=Path)
+    parser.add_argument("--expected-sha", required=True)
     args = parser.parse_args()
     version, descriptor = read_metadata(tag=args.tag)
-    verify_distribution(args.distribution, descriptor, version)
-    result = publish(GitHub(args.repository), args.tag, local_assets(args.distribution, version))
+    stage_notice_files(args.distribution)
+    verify_distribution(args.distribution, descriptor, version, expected_sha=args.expected_sha)
+    paths = local_assets(args.distribution, version)
+    client = GitHub(args.repository)
+    client.verify_tag(args.tag, args.expected_sha)
+    result = publish(client, args.tag, paths)
     print(f"Published and verified: {result['html_url']}")
 
 

@@ -2,86 +2,238 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-// The upstream Step Plan Messages endpoint answers a streaming request with
-// Anthropic SSE events: an "event:" line naming the event type, then a "data:"
-// line carrying the JSON body, then a blank line.
-//
-// CPA's cross-format stream converter (Claude -> OpenAI, Claude -> Gemini) only
-// parses a chunk that starts at byte zero with "data:" and holds exactly one
-// event, so an upstream frame forwarded verbatim is dropped by the converter and
-// the client sees an empty stream. A Messages-native client consumes the
-// upstream SSE untouched, so those frames must stay as they are.
-//
-// streamFramer therefore has two modes. In data mode it rebuilds every upstream
-// event as a single "data: <json>\n\n" payload, which both the host converter
-// and the host's own SSE deframer accept. In raw mode it forwards the upstream
-// bytes unchanged, which is what a Messages-native client expects.
+const maxSSEFrameBytes = 1 << 20
+
+// streamFramer accepts LF, CRLF and CR line endings. Data mode rebuilds each
+// event for hosts that need one data payload per chunk; raw mode preserves the
+// original event bytes for Messages-native clients.
 type streamFramer struct {
-	pending  []byte
-	dataOnly bool
+	pending   []byte
+	scanPos   int
+	lineEmpty bool
+	dataOnly  bool
+	failure   *pluginabi.Error
+	sawData   bool
+	completed bool
 }
 
-// next returns the payloads a chunk completes. In raw mode the chunk is
-// returned as it arrived, so no upstream bytes are reordered or dropped.
 func (f *streamFramer) next(chunk []byte) [][]byte {
-	if !f.dataOnly {
-		if len(chunk) == 0 {
-			return nil
-		}
-		return [][]byte{chunk}
+	if f.failure != nil {
+		return nil
 	}
-	f.pending = bytes.ReplaceAll(append(f.pending, chunk...), []byte("\r\n"), []byte("\n"))
+	f.pending = append(f.pending, chunk...)
 	var frames [][]byte
 	for {
-		index := bytes.Index(f.pending, []byte("\n\n"))
-		if index < 0 {
+		end, ok := f.nextEventEnd(false)
+		if !ok {
+			break
+		}
+		event := f.pending[:end]
+		if end > maxSSEFrameBytes {
+			f.failFrame()
 			return frames
 		}
-		if frame := streamDataFrame(f.pending[:index]); frame != nil {
+		f.pending = f.pending[end:]
+		f.scanPos = 0
+		f.lineEmpty = true
+		if frame, failure := f.consumeEvent(event); failure != nil {
+			f.failure = failure
+			f.pending = nil
+			return frames
+		} else if frame != nil {
 			frames = append(frames, frame)
 		}
-		f.pending = f.pending[index+2:]
 	}
+	if len(f.pending) > maxSSEFrameBytes {
+		f.failFrame()
+	}
+	return frames
 }
 
-// flush releases a trailing event the upstream ended without a blank line.
 func (f *streamFramer) flush() [][]byte {
-	if !f.dataOnly || len(f.pending) == 0 {
+	if f.failure != nil {
 		return nil
 	}
-	frame := streamDataFrame(f.pending)
-	f.pending = nil
-	if frame == nil {
-		return nil
+	var frames [][]byte
+	for {
+		end, ok := f.nextEventEnd(true)
+		if !ok {
+			break
+		}
+		event := f.pending[:end]
+		if end > maxSSEFrameBytes {
+			f.failFrame()
+			return frames
+		}
+		f.pending = f.pending[end:]
+		f.scanPos = 0
+		f.lineEmpty = true
+		if frame, failure := f.consumeEvent(event); failure != nil {
+			f.failure = failure
+			return frames
+		} else if frame != nil {
+			frames = append(frames, frame)
+		}
 	}
-	return [][]byte{frame}
+	if len(f.pending) > 0 {
+		event := f.pending
+		f.pending = nil
+		if frame, failure := f.consumeEvent(event); failure != nil {
+			f.failure = failure
+		} else if frame != nil {
+			frames = append(frames, frame)
+		}
+	}
+	return frames
 }
 
-// streamDataFrame rebuilds one SSE event as a single "data:" payload. The
-// upstream event name is dropped: the JSON body carries the same event type in
-// its "type" field, and the host converter reads that field, not the SSE event
-// line.
-func streamDataFrame(event []byte) []byte {
+func (f *streamFramer) nextEventEnd(final bool) (int, bool) {
+	for f.scanPos < len(f.pending) {
+		b := f.pending[f.scanPos]
+		switch b {
+		case '\r':
+			if f.scanPos+1 >= len(f.pending) && !final {
+				return 0, false
+			}
+			if f.scanPos+1 < len(f.pending) && f.pending[f.scanPos+1] == '\n' {
+				f.scanPos += 2
+			} else {
+				f.scanPos++
+			}
+			if f.lineEmpty {
+				return f.scanPos, true
+			}
+			f.lineEmpty = true
+		case '\n':
+			f.scanPos++
+			if f.lineEmpty {
+				return f.scanPos, true
+			}
+			f.lineEmpty = true
+		default:
+			f.lineEmpty = false
+			f.scanPos++
+		}
+	}
+	return 0, false
+}
+
+func (f *streamFramer) consumeEvent(event []byte) ([]byte, *pluginabi.Error) {
+	normalized := normalizeSSEEvent(event)
+	data, eventName := streamEventData(normalized)
+	if failure := classifyStreamError(eventName, data); failure != nil {
+		return nil, failure
+	}
+	if len(data) > 0 {
+		f.sawData = true
+	}
+	var payload struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(data, &payload) == nil && strings.EqualFold(payload.Type, "message_stop") {
+		f.completed = true
+	}
+	if strings.EqualFold(eventName, "message_stop") {
+		f.completed = true
+	}
+	if f.dataOnly {
+		if len(data) == 0 {
+			return nil, nil
+		}
+		var frame bytes.Buffer
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			frame.WriteString("data: ")
+			frame.Write(line)
+			frame.WriteByte('\n')
+		}
+		frame.WriteByte('\n')
+		return frame.Bytes(), nil
+	}
+	return event, nil
+}
+
+func (f *streamFramer) failFrame() {
+	f.failure = pluginabi.NewError("upstream_error", "StepCode returned an oversized stream event", http.StatusBadGateway)
+	f.pending = nil
+}
+
+func normalizeSSEEvent(event []byte) []byte {
+	event = bytes.ReplaceAll(event, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(event, []byte("\r"), []byte("\n"))
+}
+
+func streamEventData(event []byte) ([]byte, string) {
 	var data []byte
+	eventName := ""
+	hasData := false
 	for _, line := range bytes.Split(event, []byte("\n")) {
-		line = bytes.TrimSuffix(line, []byte("\r"))
+		if bytes.HasPrefix(line, []byte("event:")) {
+			eventName = strings.TrimSpace(string(line[len("event:"):]))
+		}
 		if !bytes.HasPrefix(line, []byte("data:")) {
 			continue
 		}
-		if len(data) > 0 {
+		if hasData {
 			data = append(data, '\n')
 		}
-		data = append(data, bytes.TrimSpace(line[len("data:"):])...)
+		value := line[len("data:"):]
+		if bytes.HasPrefix(value, []byte(" ")) {
+			value = value[1:]
+		}
+		data = append(data, value...)
+		hasData = true
 	}
-	if len(data) == 0 {
+	return data, eventName
+}
+
+func classifyStreamError(eventName string, data []byte) *pluginabi.Error {
+	var payload struct {
+		Type    string          `json:"type"`
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Desc    string          `json:"desc"`
+	}
+	decoded := json.Unmarshal(data, &payload) == nil
+	errorValue := bytes.TrimSpace(payload.Error)
+	hasError := len(errorValue) > 0 && !bytes.Equal(errorValue, []byte("null"))
+	if !strings.EqualFold(strings.TrimSpace(eventName), "error") && (!decoded || (!strings.EqualFold(payload.Type, "error") && !hasError)) {
 		return nil
 	}
-	return append(append([]byte("data: "), data...), '\n', '\n')
+	status := http.StatusBadGateway
+	code := "upstream_error"
+	message := "StepCode stream failed"
+	var detail struct {
+		Type    string `json:"type"`
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if len(payload.Error) > 0 {
+		_ = json.Unmarshal(payload.Error, &detail)
+	}
+	kind := strings.ToLower(payload.Type + " " + detail.Type + " " + detail.Code)
+	switch {
+	case strings.Contains(kind, "authentication"), strings.Contains(kind, "unauthorized"):
+		status, code, message = http.StatusUnauthorized, "invalid_auth", "StepCode credential was rejected; sign in again"
+	case strings.Contains(kind, "permission"), strings.Contains(kind, "forbidden"):
+		status, code, message = http.StatusForbidden, "forbidden", "StepCode denied this request"
+	case strings.Contains(kind, "rate_limit"), strings.Contains(kind, "rate limit"):
+		status, code, message = http.StatusTooManyRequests, pluginabi.ErrorCodeTransientRateLimit, "StepCode is limiting this request"
+	case strings.Contains(kind, "invalid_request"), strings.Contains(kind, "request_too_large"):
+		status, code, message = http.StatusBadRequest, pluginabi.ErrorCodeRequestScoped, "StepCode rejected the request"
+	case strings.Contains(kind, "not_found"):
+		status, code, message = http.StatusNotFound, "not_found", "StepCode resource was not found"
+	case strings.Contains(kind, "overloaded"), strings.Contains(kind, "unavailable"):
+		status, code, message = http.StatusServiceUnavailable, "upstream_error", "StepCode is temporarily unavailable"
+	}
+	return pluginabi.NewError(code, message, status)
 }
 
 // dataFramedChunks reports whether stream chunks must be re-framed as one
@@ -91,15 +243,23 @@ func streamDataFrame(event []byte) []byte {
 // while every other client is converted by a host converter that only parses a
 // chunk beginning at byte zero with "data:" and holding exactly one event.
 //
-// A request without a recorded path cannot be identified, so it is framed: the
-// converted clients need it, and a Messages client still reads the event type
-// from the JSON body.
+// When no path is recorded, explicit OpenAI or Gemini formats are framed for
+// conversion. Anthropic or unknown formats stay raw because this plugin's
+// native executor contract is Anthropic Messages.
 func dataFramedChunks(req pluginapi.ExecutorRequest) bool {
 	path := strings.ToLower(strings.TrimSpace(requestPath(req)))
 	if path == "" {
-		return true
+		format := strings.ToLower(req.Format + " " + req.SourceFormat)
+		if strings.Contains(format, "openai") || strings.Contains(format, "gemini") {
+			return true
+		}
+		return false
 	}
-	return !strings.HasPrefix(path, "/v1/messages") && !strings.HasPrefix(path, "/v8/messages")
+	if index := strings.IndexByte(path, '?'); index >= 0 {
+		path = path[:index]
+	}
+	path = strings.TrimSuffix(path, "/")
+	return path != "/v1/messages" && path != "/v8/messages"
 }
 
 func requestPath(req pluginapi.ExecutorRequest) string {

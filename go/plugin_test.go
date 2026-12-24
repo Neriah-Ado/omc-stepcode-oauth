@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -40,8 +42,8 @@ func TestPrepareRequestUsesMessagesProtocol(t *testing.T) {
 		Payload:     []byte(`{"model":"step-5","max_tokens":64,"messages":[{"role":"user","content":"ping"}]}`),
 	}
 	plan, err := prepareRequest(req, fakeSender{do: func(pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
-		t.Fatal("fallback model lookup must not call upstream")
-		return pluginapi.HTTPResponse{}, nil
+		body := []byte(`{"data":[{"id":"step-5","model_type":"大语言模型","max_input_tokens":1024000,"max_output_tokens":64000}]}`)
+		return pluginapi.HTTPResponse{StatusCode: http.StatusOK, Body: body}, nil
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -226,24 +228,19 @@ func TestDataFramedChunksFollowsClientProtocol(t *testing.T) {
 	if !dataFramedChunks(openai) {
 		t.Fatal("a non-Messages client needs data-framed chunks")
 	}
-	if !dataFramedChunks(pluginapi.ExecutorRequest{}) {
-		t.Fatal("a request without a recorded path needs data-framed chunks")
+	if dataFramedChunks(pluginapi.ExecutorRequest{}) {
+		t.Fatal("a request without a recorded path defaults to native Messages framing")
+	}
+	if !dataFramedChunks(pluginapi.ExecutorRequest{Format: "openai"}) {
+		t.Fatal("an OpenAI-formatted request without a path needs data-framed chunks")
 	}
 }
 
-func TestCountTokensReturnsNonzeroEstimate(t *testing.T) {
-	response, err := countTokens(pluginapi.ExecutorRequest{Payload: []byte(`{"messages":[{"role":"user","content":"hello world"}]}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		InputTokens int64 `json:"input_tokens"`
-	}
-	if err := json.Unmarshal(response.Payload, &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.InputTokens <= 0 {
-		t.Fatalf("token estimate = %d", payload.InputTokens)
+func TestCountTokensReportsUnsupported(t *testing.T) {
+	_, err := countTokens(pluginapi.ExecutorRequest{Payload: []byte(`{"messages":[{"role":"user","content":"hello world"}]}`)})
+	var pluginErr *pluginabi.Error
+	if !errors.As(err, &pluginErr) || pluginErr.HTTPStatus != http.StatusNotImplemented {
+		t.Fatalf("countTokens error = %v", err)
 	}
 }
 

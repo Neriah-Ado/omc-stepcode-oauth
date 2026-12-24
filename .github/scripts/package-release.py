@@ -4,7 +4,7 @@ from argparse import ArgumentParser
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from release_metadata import PLUGIN_ID, TARGETS, read_metadata, verify_library, write_checksum
+from release_metadata import NOTICE_FILES, PLUGIN_ID, ROOT, TARGETS, read_metadata, verify_library, write_checksum
 
 
 def package(library, archive, checksum, descriptor, version):
@@ -26,6 +26,11 @@ def package(library, archive, checksum, descriptor, version):
     info.compress_type = ZIP_DEFLATED
     with ZipFile(archive, "w") as output:
         output.writestr(info, library.read_bytes())
+        for name in NOTICE_FILES:
+            notice = ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+            notice.external_attr = 0o100644 << 16
+            notice.compress_type = ZIP_DEFLATED
+            output.writestr(notice, (ROOT / name).read_bytes())
     write_checksum(archive)
     descriptor.write_bytes(raw)
     write_checksum(descriptor)

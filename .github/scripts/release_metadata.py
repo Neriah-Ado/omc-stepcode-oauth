@@ -20,6 +20,7 @@ TARGETS = {
     ("windows", "amd64"): "dll",
     ("windows", "arm64"): "dll",
 }
+NOTICE_FILES = ("LICENSE", "NOTICE.md", "THIRD_PARTY_NOTICES.txt")
 
 
 def unique_object(pairs):
@@ -91,22 +92,38 @@ def verify_library(library, descriptor, version, goos=None, goarch=None):
         verify_ldflags(json.loads(flags) if flags.startswith('"') else flags, version)
 
 
+def verify_library_vcs(library, expected_sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
+        raise ValueError("expected commit sha is invalid")
+    info = subprocess.run(["go", "version", "-m", str(library)], check=True, capture_output=True, text=True).stdout
+    settings = dict(re.findall(r"^\s*build\s+(\S+?)=(.*)$", info, re.MULTILINE))
+    if settings.get("vcs.revision") != expected_sha:
+        raise ValueError(f"{library.name}: vcs.revision differs from the expected commit")
+    if settings.get("vcs.modified") != "false":
+        raise ValueError(f"{library.name}: binary was built from a modified worktree")
+
+
 def write_checksum(path):
     digest = sha256(path.read_bytes()).hexdigest()
-    path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="utf-8")
+    path.with_name(path.name + ".sha256").write_bytes(f"{digest}  {path.name}\n".encode("utf-8"))
 
 
 def verify_checksum(path):
-    expected = f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
-    if path.with_name(path.name + ".sha256").read_text(encoding="utf-8") != expected:
+    expected = f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n".encode("utf-8")
+    if path.with_name(path.name + ".sha256").read_bytes() != expected:
         raise ValueError(f"{path.name}: checksum sidecar differs from file bytes")
 
 
-def verify_distribution(directory, descriptor, version):
+def verify_distribution(directory, descriptor, version, expected_sha=None):
     attachment = directory / f"{PLUGIN_ID}.omc.json"
     if attachment.read_bytes() != descriptor:
         raise ValueError("release attachment differs from embedded descriptor source")
     verify_checksum(attachment)
+    for name in NOTICE_FILES:
+        source = ROOT / name
+        target = directory / name
+        if not source.is_file() or target.read_bytes() != source.read_bytes():
+            raise ValueError(f"release notice file differs from source: {name}")
     expected_archives = {f"{PLUGIN_ID}_{version}_{goos}_{goarch}.zip" for goos, goarch in TARGETS}
     if {path.name for path in directory.glob("*.zip")} != expected_archives:
         raise ValueError("release must contain exactly the six expected platform archives")
@@ -115,15 +132,23 @@ def verify_distribution(directory, descriptor, version):
         verify_checksum(archive)
         name = f"{PLUGIN_ID}.{ext}"
         with ZipFile(archive) as zipped:
-            if zipped.namelist() != [name]:
-                raise ValueError(f"{archive.name}: ZIP must contain only the native library")
-            entry = zipped.getinfo(name)
-            if entry.date_time != (2020, 1, 1, 0, 0, 0) or entry.external_attr >> 16 != 0o100755:
-                raise ValueError(f"{archive.name}: nondeterministic library timestamp or mode")
+            expected_members = [name, *NOTICE_FILES]
+            if zipped.namelist() != expected_members:
+                raise ValueError(f"{archive.name}: ZIP members differ from the expected library and notices")
+            for member in expected_members:
+                entry = zipped.getinfo(member)
+                expected_mode = 0o100755 if member == name else 0o100644
+                if entry.date_time != (2020, 1, 1, 0, 0, 0) or entry.external_attr >> 16 != expected_mode:
+                    raise ValueError(f"{archive.name}: nondeterministic member timestamp or mode: {member}")
+            for notice in NOTICE_FILES:
+                if zipped.read(notice) != (ROOT / notice).read_bytes():
+                    raise ValueError(f"{archive.name}: notice member differs from source: {notice}")
             with tempfile.TemporaryDirectory() as temp:
                 library = Path(temp) / name
                 library.write_bytes(zipped.read(name))
                 verify_library(library, descriptor, version, goos, goarch)
+                if expected_sha is not None:
+                    verify_library_vcs(library, expected_sha)
     expected_checksums = {name + ".sha256" for name in expected_archives} | {attachment.name + ".sha256"}
     if {path.name for path in directory.glob("*.sha256")} != expected_checksums:
         raise ValueError("release has missing or unexpected checksum sidecars")

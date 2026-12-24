@@ -30,6 +30,7 @@ static void free_host_buffer(void* ptr, size_t len) {
 import "C"
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,7 +68,7 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 		}
 	}()
 	if method == nil || requestLen > 64<<20 {
-		writeResponse(response, errorEnvelope("invalid_request", "invalid method or request size", 400))
+		writeResponse(response, errorEnvelope(pluginabi.ErrorCodeRequestScoped, "invalid method or request size", 400))
 		return 1
 	}
 	var input []byte
@@ -86,6 +87,10 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	raw, err := json.Marshal(result)
 	if err != nil {
 		writeResponse(response, errorEnvelope("serialization_error", "could not encode result", 500))
+		return 1
+	}
+	if len(raw) > 8<<20 {
+		writeResponse(response, errorEnvelope("upstream_error", "plugin response is too large", 502))
 		return 1
 	}
 	writeResponse(response, marshalEnvelope(pluginabi.Envelope{OK: true, Result: raw}))
@@ -147,10 +152,17 @@ func hostRPC(method string, payload any, result any) error {
 		}
 		return fmt.Errorf("host callback failed")
 	}
-	if result != nil && len(env.Result) > 0 {
+	if result != nil && hostResultPresent(env.Result) {
 		if err = json.Unmarshal(env.Result, result); err != nil {
 			return fmt.Errorf("invalid host callback result")
 		}
+	} else if result != nil {
+		return fmt.Errorf("host callback returned no result")
 	}
 	return nil
+}
+
+func hostResultPresent(raw json.RawMessage) bool {
+	value := bytes.TrimSpace(raw)
+	return len(value) > 0 && !bytes.Equal(value, []byte("null"))
 }

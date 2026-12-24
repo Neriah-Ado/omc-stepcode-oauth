@@ -53,6 +53,7 @@ StepCode 的包装结构和自身的 `stepcode` 凭据结构。
 ## 功能
 
 - 使用与 StepCode 相同的浏览器 OAuth 云轮询流程。
+- 为浏览器创建的凭据刷新 Passport 会话；仅含 API Key 的旧凭据需要重新认证。
 - 导入现有 StepCode `auth.json` 凭据。
 - 内置静态兜底模型目录，并按账号实时发现模型。
 - Anthropic Messages 执行，支持流式与非流式；CLIProxyAPI 负责转换 OpenAI
@@ -67,7 +68,7 @@ StepCode 的包装结构和自身的 `stepcode` 凭据结构。
 
 - CLIProxyAPI `v8.1.15` 或更新版本，并启用动态插件。
 - 具有有效 Step Plan 或可用额度的 StepCode 账号。
-- 仅从源码构建时需要 Go `1.27.1+` 和 `CGO_ENABLED=1`。
+- 仅从源码构建时需要 Go `1.27.5+` 和 `CGO_ENABLED=1`。
 
 ## 安装
 
@@ -103,8 +104,8 @@ plugins:
 
 ## 模型与路由
 
-插件将内置兜底目录与当前登录账号的实时模型发现结合使用。TTS、ASR 和实时音频
-等非对话模型会被刻意过滤。
+已登录账号以实时模型列表为准；内置目录仅在未登录或实时发现不可用时兜底。
+TTS、ASR 和实时音频等非对话模型会被刻意过滤。
 
 只有 Step 的模型列表为当前账号返回 `step-explore` 时，插件才会发布该模型，因此
 没有相应权益的账号不会看到无法调用的模型。赠送额度与账号内其他额度使用相同的
@@ -115,6 +116,8 @@ plugins:
 请求使用 Anthropic Messages 协议发往所选配置的 `/v1/messages` 端点。
 CLIProxyAPI 负责转换 OpenAI 兼容客户端请求与响应，因此现有 OpenAI 客户端无需
 针对插件做额外修改。插件同时支持流式与非流式回复。
+
+StepCode 未提供可验证的 token 计数端点，因此插件返回“不支持”，而不是提供估算值。
 
 插件使用与模型请求相同的凭据读取 `{profile}/v1/usage`。面板展示套餐名称以及
 Step 返回的每个额度桶，包括订阅、充值和赠送额度，并显示剩余额度、重置时间

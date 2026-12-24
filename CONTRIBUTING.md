@@ -6,7 +6,7 @@
 
 Prerequisites:
 
-- Go 1.27.1+ with `CGO_ENABLED=1`
+- Go 1.27.5+ with `CGO_ENABLED=1`
 - `gcc` or an equivalent C toolchain
 - Python 3 for release tooling
 

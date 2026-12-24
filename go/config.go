@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,6 +19,9 @@ const (
 	sitePlanOversea    = "step_plan_oversea"
 	defaultAppVersion  = "1.4.2"
 	defaultCLIVersion  = "1.4.2"
+	maxExcludedModels  = 256
+	maxExcludeRawBytes = 64 << 10
+	maxConfigBytes     = 1 << 20
 )
 
 type siteSpec struct {
@@ -37,6 +42,15 @@ type pluginConfig struct {
 	AppVersion     string   `yaml:"app_version"`
 	CLIVersion     string   `yaml:"cli_version"`
 	ExcludeModels  []string `yaml:"exclude_models"`
+	excluded       map[string]struct{}
+}
+
+type configDocument struct {
+	Site           string    `yaml:"site"`
+	MaxConcurrency yaml.Node `yaml:"max_concurrency"`
+	AppVersion     string    `yaml:"app_version"`
+	CLIVersion     string    `yaml:"cli_version"`
+	ExcludeModels  []string  `yaml:"exclude_models"`
 }
 
 var configState struct {
@@ -55,6 +69,7 @@ func defaultConfig() pluginConfig {
 		AppVersion:     defaultAppVersion,
 		CLIVersion:     defaultCLIVersion,
 		ExcludeModels:  []string{},
+		excluded:       map[string]struct{}{},
 	}
 }
 
@@ -66,18 +81,45 @@ func getConfig() pluginConfig {
 
 func configure(raw []byte) error {
 	if len(raw) == 0 {
-		configState.Lock()
-		configState.value = defaultConfig()
-		configState.Unlock()
+		publishConfig(defaultConfig())
 		return nil
 	}
+	if len(raw) > maxConfigBytes {
+		return errors.New("plugin configuration is too large")
+	}
 	cfg := defaultConfig()
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+	var document configDocument
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&document); err != nil {
 		return errors.New("invalid plugin configuration")
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return errors.New("plugin configuration must contain one YAML document")
+	}
+	cfg.Site = document.Site
+	if document.AppVersion != "" {
+		cfg.AppVersion = document.AppVersion
+	}
+	if document.CLIVersion != "" {
+		cfg.CLIVersion = document.CLIVersion
+	}
+	if document.ExcludeModels != nil {
+		cfg.ExcludeModels = document.ExcludeModels
+	}
+	if document.MaxConcurrency.Kind != 0 {
+		if document.MaxConcurrency.Tag != "!!int" {
+			return errors.New("max_concurrency must be an integer")
+		}
+		if err := document.MaxConcurrency.Decode(&cfg.MaxConcurrency); err != nil {
+			return errors.New("max_concurrency must be an integer")
+		}
 	}
 	if cfg.Site == "" {
 		cfg.Site = sitePlan
 	}
+	cfg.Site = strings.ToLower(strings.TrimSpace(cfg.Site))
 	if _, ok := siteFor(cfg.Site); !ok {
 		return errors.New("site must be step_plan or step_plan_oversea")
 	}
@@ -94,23 +136,24 @@ func configure(raw []byte) error {
 	if cfg.ExcludeModels, err = cleanModelList(cfg.ExcludeModels); err != nil {
 		return err
 	}
-	configState.Lock()
-	configState.value = cfg
-	configState.Unlock()
+	cfg.excluded = make(map[string]struct{}, len(cfg.ExcludeModels))
+	for _, id := range cfg.ExcludeModels {
+		cfg.excluded[id] = struct{}{}
+	}
+	publishConfig(cfg)
 	return nil
 }
 
 var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
+var versionPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*(?:[-+_][0-9A-Za-z.-]+)?$`)
 
 func cleanVersion(value, field string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" || len(value) > 32 {
 		return "", fmt.Errorf("%s must be a version string of at most 32 characters", field)
 	}
-	for _, r := range value {
-		if (r < '0' || r > '9') && r != '.' && r != '-' && r != '+' && r != '_' {
-			return "", fmt.Errorf("%s must be a version string", field)
-		}
+	if !versionPattern.MatchString(value) {
+		return "", fmt.Errorf("%s must be a version string", field)
 	}
 	return value, nil
 }
@@ -119,6 +162,9 @@ func cleanModelList(values []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(values))
 	out := make([]string, 0, len(values))
 	for _, raw := range values {
+		if len(raw) > maxExcludeRawBytes {
+			return nil, errors.New("exclude_models configuration is too large")
+		}
 		for _, part := range strings.Split(raw, ",") {
 			id := strings.ToLower(strings.TrimSpace(part))
 			if id == "" {
@@ -129,6 +175,9 @@ func cleanModelList(values []string) ([]string, error) {
 			}
 			if _, ok := seen[id]; ok {
 				continue
+			}
+			if len(out) >= maxExcludedModels {
+				return nil, fmt.Errorf("exclude_models may contain at most %d ids", maxExcludedModels)
 			}
 			seen[id] = struct{}{}
 			out = append(out, id)
@@ -178,8 +227,12 @@ func (s siteSpec) openAIBase() string { return strings.TrimRight(s.APIBase, "/")
 
 func modelExcluded(id string) bool {
 	want := strings.ToLower(strings.TrimSpace(id))
-	for _, item := range getConfig().ExcludeModels {
-		if strings.ToLower(strings.TrimSpace(item)) == want {
+	cfg := getConfig()
+	if _, ok := cfg.excluded[want]; ok {
+		return true
+	}
+	for _, item := range cfg.ExcludeModels {
+		if item == want {
 			return true
 		}
 	}

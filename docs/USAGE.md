@@ -26,6 +26,8 @@ Copy the `step` object from `~/.stepcode/auth.json` into a CPA auth file with `"
 
 The imported credential keeps the profile (`step_plan` or `step_plan_oversea`) so model, chat, and usage requests stay on the same regional endpoint.
 
+Browser-created credentials retain the login state needed to refresh the StepCode session before it expires. API-key-only legacy credentials have no verified refresh contract; if the upstream rejects the key, sign in again from the panel.
+
 ## Verify
 
 Request the model list and confirm that Step models are present:
@@ -45,6 +47,8 @@ curl http://127.0.0.1:8317/v1/chat/completions \
 ```
 
 The plugin executes the upstream Anthropic Messages API at `{profile}/v1/messages`. CLIProxyAPI translates OpenAI-compatible client requests and responses, so existing OpenAI clients continue to work without plugin-specific changes.
+
+Token counting is reported as unsupported because StepCode has no verified counting endpoint. The plugin does not return an estimate that a client could mistake for a billing-accurate value.
 
 ## Gifted Step Explore access
 
@@ -71,7 +75,8 @@ The plugin reads `{profile}/v1/usage` with the same credential used for model re
 ## Troubleshooting
 
 - **No models**: confirm the OAuth card completed, or import a valid StepCode credential.
-- **401/403**: the StepCode credential was rejected; sign in again from the panel.
+- **401**: the StepCode credential was rejected; sign in again from the panel.
+- **403**: the account or token is not allowed to perform this operation; check the account permissions and region.
 - **Unknown model**: refresh the model list. Non-chat models such as TTS, ASR, and realtime audio are intentionally filtered out.
 - **Wrong region**: the credential profile chooses the API host. Re-login with the correct `Step Plan` entry.
 - **Plugin does not load**: confirm CLIProxyAPI is v8.1.15+ and the native library matches the host platform.

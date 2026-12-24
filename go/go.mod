@@ -1,6 +1,6 @@
 module github.com/Neriah-Ado/omc-stepcode-oauth
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/router-for-me/CLIProxyAPI/v8 v8.1.15

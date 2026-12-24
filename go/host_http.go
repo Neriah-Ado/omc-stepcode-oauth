@@ -15,6 +15,8 @@ type httpSender interface {
 	Do(pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error)
 }
 
+const maxUpstreamJSONBytes = 4 << 20
+
 type cpaSender struct{ callbackID string }
 
 func (s cpaSender) Do(req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, error) {
@@ -66,6 +68,9 @@ func callJSON(sender httpSender, method, target string, headers http.Header, bod
 	if err != nil {
 		return nil, err
 	}
+	if len(resp.Body) > maxUpstreamJSONBytes {
+		return nil, errors.New("upstream JSON response is too large")
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		message := upstreamMessage(resp.Body, fmt.Sprintf("HTTP %d", resp.StatusCode))
 		return nil, &upstreamError{Status: resp.StatusCode, Message: message}
@@ -76,6 +81,9 @@ func callJSON(sender httpSender, method, target string, headers http.Header, bod
 func decodeObject(raw []byte, out any) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return errors.New("empty JSON response")
+	}
+	if len(raw) > maxUpstreamJSONBytes {
+		return errors.New("JSON response is too large")
 	}
 	return json.Unmarshal(raw, out)
 }
