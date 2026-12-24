@@ -69,6 +69,9 @@ class ReleaseMetadataTests(unittest.TestCase):
         self.assertIn("--expected-sha", workflow)
         self.assertIn("windows-smoke:", workflow)
         self.assertIn("needs: [build, windows-smoke]", workflow)
+        self.assertIn("concurrency:", workflow)
+        self.assertIn("${{ github.workflow }}-${{ github.sha }}", workflow)
+        self.assertIn("cancel-in-progress: true", workflow)
 
 
 if __name__ == "__main__":
